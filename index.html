@@ -2592,11 +2592,13 @@ calib();
 
 <!--ETF_ROT_START-->
 <style>
-#sec-decision .module-head>div{width:100%}
+#sec-decision .module-head>div{width:100%;min-width:0}
+#sec-decision .module-sub{max-width:none}
 #sec-decision .module-title{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;width:100%}
 .v2-title-l{display:flex;align-items:center;gap:10px;flex-shrink:0}
 .v2-title-l h2{margin:0}
 .v2-strat-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 6px;border-radius:11px;background:#0c1320;border:1px solid #1f2c42}
+.v2-group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .v2-grp-lbl{font-size:11px;font-weight:700;color:#6f86a6;padding:0 4px 0 6px;letter-spacing:.02em;white-space:nowrap}
 .v2-sep{width:1px;height:18px;background:#24344d;margin:0 3px;flex-shrink:0}
 .v2-pill-btn{border:1px solid transparent;background:transparent;color:#9bb0c9;font-size:12px;font-weight:600;padding:5px 10px;border-radius:8px;cursor:pointer;transition:all .15s;white-space:nowrap}
@@ -2614,6 +2616,7 @@ calib();
 .v2-hero.rebal .v2-pill{color:#f0c674}
 .v2-hero.warn .v2-pill{color:#fca5a5}
 .v2-title{margin:0 0 7px;font-size:24px;font-weight:800;color:#f8fbff;letter-spacing:-.01em;line-height:1.25;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.v2-title>span:last-child{min-width:0;flex:1}
 .v2-dot{width:20px;height:20px;border-radius:50%;display:inline-block;flex-shrink:0;background:radial-gradient(circle at 35% 35%,#7cf59b,#16a34a 70%,#0e5c2b)}
 .v2-hero.rebal .v2-dot{background:radial-gradient(circle at 35% 35%,#fde047,#d97706 70%,#78350f)}
 .v2-hero.sellonly .v2-dot,.v2-hero.warn .v2-dot{background:radial-gradient(circle at 35% 35%,#fca5a5,#dc2626 70%,#7f1d1d)}
@@ -2688,10 +2691,26 @@ calib();
 .v2-etf #v2log{max-height:190px;overflow:auto;font-size:12px;color:#b5cbe4;white-space:pre-wrap;overflow-wrap:anywhere}
 .v2-etf .notice{color:#f3ca7d;font-size:12px}
 @media(max-width:860px){.v2-cards{grid-template-columns:1fr}.v2-etf .rack{grid-template-columns:1fr 1fr}.v2-title{font-size:20px}.v2-hero{padding:16px}.v2-bar{padding:12px 14px}.v2-strat-bar{width:100%;overflow-x:auto}}
+@media(max-width:860px){
+ .v2-strat-bar{gap:4px;padding:6px}
+ .v2-group{width:100%;gap:4px}
+ .v2-sep{width:100%;height:1px;margin:0}
+ .v2-grp-lbl{text-align:center;padding:0 2px}
+ .v2-pill-btn{padding:5px 6px}
+}
+@media(max-width:570px){
+ .v2-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .v2-group:last-child{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .v2-grp-lbl{grid-column:1/-1;text-align:left;padding:1px 6px}
+ .v2-pill-btn{padding:5px 2px}
+}
 </style>
 <script>
 (()=>{
 'use strict'
+// Both barbells use the same weekly signal and differ only in the domestic core.
+const barbellCore={BARBELL:'sh510300',DIV_BARBELL:'sh510880'}
+
 // Pure calculation, shared by the offline parity check and the workstation.
 function validatePanel(panel, keys, day) {
   let ref
@@ -2848,29 +2867,39 @@ function decide(panel,keys,held={},mode='DBV'){
     return {rows:allRows,picks:allRows.filter(r=>r.target>0),skipped:[],vol,bull:true,ma:ma60,maLabel:'无择时',index:shLast,unit:.25,totalTarget:1,actions:actions.sort((a,b)=>a.act-b.act)}
   }
 
-  if(mode==='BARBELL'){
+  if(Object.hasOwn(barbellCore,mode)){
     const {allRows,skipped,tMap}=computeW2B(held)
-    const combined={}
-    for(const s of allEtfs){
-      const w=0.5*(perm4Map[s]||0)+0.5*(tMap[s]||0)
-      if(w>1e-6)combined[s]=w
-    }
-    let actions=[]
+    const core=[barbellCore[mode],'sh513100','sh518880','sh511010']
+    const actions=[]
     for(const row of allRows){
       const w=held[row.s]||0
-      row.target=combined[row.s]||0
-      const inP=!!perm4Map[row.s], inM=!!tMap[row.s]
-      if(inP&&inM)row.reason='底仓+动量共振'
-      else if(inM)row.reason=row.s==='sh511010'?'动量兜底债':'动量增强'
-      else if(inP)row.reason='永久底仓'
-      const trade=w===0||row.target===0||Math.abs(w-row.target)>=.04
+      row.core=core.includes(row.s) ? .125 : 0
+      row.rotation=.5*(tMap[row.s]||0)
+      row.target=row.core+row.rotation
+      if(row.target){
+        const parts=[]
+        if(row.core)parts.push('底仓 12.5%')
+        if(row.rotation)parts.push((row.s==='sh511010'?'国债兜底 ':'轮动 ')+Number((row.rotation*100).toFixed(1))+'%')
+        row.reason=parts.join(' + ')
+      }
+      const trade=w===0||row.target===0||Math.abs(w-row.target)>=.04-1e-12
       row.act=trade?row.target-w:0
       if(row.target||w)actions.push({s:row.s,w,target:row.target,act:row.act})
     }
+    // A position inside the 4 pp band can stay overweight. Cap new purchases
+    // at cash after sells, leaving the theoretical targets intact for ranking.
+    const available=1-actions.reduce((sum,a)=>sum+a.w+Math.min(0,a.act),0)
+    const requested=actions.reduce((sum,a)=>sum+Math.max(0,a.act),0)
+    const scaled=requested>available+1e-12 && requested>0
+    if(scaled){
+      const scale=Math.max(0,available)/requested
+      for(const a of actions)if(a.act>0)a.act*=scale
+      for(const row of allRows)if(row.act>0)row.act*=scale
+    }
     const weighted=allRows.filter(r=>r.target>0).map(r=>[r,r.target])
     const vol=calcVol(weighted)
-    const totalTarget=Object.values(combined).reduce((a,b)=>a+b,0)
-    return {rows:allRows,picks:allRows.filter(r=>r.target>0),skipped,vol,bull:bull60,ma:ma60,maLabel:'MA60',index:shLast,unit:.25,totalTarget,actions:actions.sort((a,b)=>a.act-b.act)}
+    const totalTarget=weighted.reduce((sum,[,w])=>sum+w,0)
+    return {rows:allRows,picks:allRows.filter(r=>r.target>0),skipped,vol,bull:bull60,ma:ma60,maLabel:'MA60',index:shLast,unit:.25,totalTarget,scaled,actions:actions.sort((a,b)=>a.act-b.act)}
   }
 
   throw Error('未知策略模式: '+mode)
@@ -2883,15 +2912,20 @@ const $=id=>document.getElementById('v2'+id)
 const pct=x=>Number((100*x).toFixed(1))+'%'
 
 const STRATS={
+ DIV_BARBELL:{
+  name:'红利哑铃',short:'⚖️ 红利哑铃',group:'best',freq:'每周末评估',
+  ret11:'+264.16%',cagr:'12.48%',dd:'−12.26%',sharpe:'1.19',wins:'10/11',
+  sub:'红利 510880、纳指 513100、黄金 518880、5 年国债 511010 各占 12.5%，另 50% 按周轮动。2016–2026 回测年化 12.48%，最大回撤 −12.26%。'
+ },
  BARBELL:{
-  name:'哑铃双引擎',short:'🏆 哑铃双引擎',group:'best',freq:'每周五收盘调仓',
+  name:'哑铃双引擎',short:'🏆 哑铃双引擎',group:'best',freq:'每周末评估',
   ret11:'+247.9%',cagr:'12.0%',dd:'−12.2%',sharpe:'1.11',wins:'9/11',
-  sub:'50% 永久四等权底仓 + 50% 周频含纳指动量 · 11年 +247.9%（年化 12.0%）· 最大回撤 −12.2% · 夏普 1.11 · 建议每周五收盘调仓。'
+  sub:'沪深300、纳指、黄金、5 年国债各占 12.5%，另 50% 按周轮动。2016–2026 回测年化 12.0%，最大回撤 −12.2%。'
  },
  W2B:{
-  name:'周频升级 · 含纳指',short:'🚀 周频含纳指',group:'best',freq:'每周五收盘调仓',
+  name:'周频升级 · 含纳指',short:'🚀 周频含纳指',group:'best',freq:'每周末评估',
   ret11:'+345.9%',cagr:'14.6%',dd:'−17.3%',sharpe:'0.95',wins:'10/11',
-  sub:'原19只 + 纳指513100 + 国债511010兜底（上证 MA60 + 25日动量）· 11年 +345.9%（年化 14.6%）· 回撤 −17.3% · 建议每周五收盘调仓。'
+  sub:'原19只 + 纳指513100 + 国债511010兜底（上证 MA60 + 25日动量）· 11年 +345.9%（年化 14.6%）· 回撤 −17.3%。'
  },
  PERM4:{
   name:'永久四等权',short:'🛡️ 永久四等权',group:'best',freq:'每月底再平衡',
@@ -2914,17 +2948,18 @@ const STRATS={
   sub:'GPT 进取版（保留换仓缓冲与 20% 控波，不做相关性筛选）· 近三年 +111.1%（−18.2%），11年 +81.4%（−39.1%）。'
  }
 }
-const modeOrder=['BARBELL','W2B','PERM4','DC','DBV','BV']
+const modeOrder=Object.keys(STRATS)
+const pillsFor=group=>modeOrder.filter(k=>STRATS[k].group===group).map(k=>
+ `<button type="button" class="v2-pill-btn ${group}" data-mode="${k}">${STRATS[k].short}</button>`
+).join('')
 
 const dec=document.getElementById('sec-decision'),head=dec.querySelector('.module-head')
 const mTitle=head.querySelector('.module-title')
 mTitle.innerHTML=`<div class="v2-title-l"><span class="red-bar"></span><h2>⚡ 今日决策</h2></div>
-<div class="v2-strat-bar" id="v2pills" role="tablist" aria-label="策略切换">
- <span class="v2-grp-lbl">十年优选</span>
- ${['BARBELL','W2B','PERM4'].map(k=>`<button type="button" class="v2-pill-btn" data-mode="${k}">${STRATS[k].short}</button>`).join('')}
+<div class="v2-strat-bar" id="v2pills" role="group" aria-label="策略切换">
+ <div class="v2-group"><span class="v2-grp-lbl">十年优选</span>${pillsFor('best')}</div>
  <span class="v2-sep"></span>
- <span class="v2-grp-lbl">GPT 日频</span>
- ${['DC','DBV','BV'].map(k=>`<button type="button" class="v2-pill-btn gpt" data-mode="${k}">${STRATS[k].short}</button>`).join('')}
+ <div class="v2-group"><span class="v2-grp-lbl">GPT 日频</span>${pillsFor('gpt')}</div>
 </div>`
 const subEl=head.querySelector('.module-sub')
 
@@ -2954,7 +2989,7 @@ const rank=document.createElement('section')
 rank.id='sec-etf';rank.className='module hidden'
 rank.innerHTML=`<div class="v2 v2-etf">
 <div class="row">
-  <h2 style="margin:0;font-size:20px;color:#f4f8ff">🚀 ${symbols.length} 只 ETF 动量明细与 6 策略对比</h2>
+  <h2 style="margin:0;font-size:20px;color:#f4f8ff">🚀 ${symbols.length} 只 ETF 动量明细与 ${modeOrder.length} 种策略对比</h2>
   <div class="row" style="margin:0;gap:8px">
     <label style="font-size:13px;color:#9bb0c9">当前策略 <select id="v2mode">${modeOrder.map(k=>`<option value="${k}">${STRATS[k].name}</option>`).join('')}</select></label>
     <button id="v2save" class="v2-btn" disabled>记录本次计划</button>
@@ -2964,9 +2999,10 @@ rank.innerHTML=`<div class="v2 v2-etf">
 <div id="v2rack"></div>
 <p id="v2caption"></p>
 <div class="wrap" id="v2rank"></div>
-<details open><summary>6 大策略十年回测成绩对照（2016–2026，单边万五）</summary>
+<details open><summary>${modeOrder.length} 种策略回测对比（2016–2026）</summary>
+<p>2016 年初至 2026 年 12 月 30 日，按信号后的下一交易日开盘价模拟成交，单边成本万五。历史模拟结果不保证未来表现。</p>
 <div class="wrap" style="margin-top:8px"><table><thead><tr><th>策略</th><th>调仓频率</th><th>11年累计</th><th>年化</th><th>最大回撤</th><th>夏普</th><th>胜年</th></tr></thead><tbody>
-${modeOrder.map(k=>`<tr><td>${STRATS[k].short}（${STRATS[k].name}）</td><td>${STRATS[k].freq}</td><td>${STRATS[k].ret11}</td><td>${STRATS[k].cagr}</td><td>${STRATS[k].dd}</td><td>${STRATS[k].sharpe}</td><td>${STRATS[k].wins}</td></tr>`).join('')}
+${modeOrder.map(k=>`<tr data-strategy="${k}"><td>${STRATS[k].name}</td><td>${STRATS[k].freq}</td><td>${STRATS[k].ret11}</td><td>${STRATS[k].cagr}</td><td>${STRATS[k].dd}</td><td>${STRATS[k].sharpe}</td><td>${STRATS[k].wins}</td></tr>`).join('')}
 </tbody></table></div></details>
 <details><summary>计划与成交记录 · <span id="v2count">0</span> 条</summary>
 <p>可保存每次计划与实际成交，数据保存在当前浏览器。</p>
@@ -2984,8 +3020,10 @@ try{history=JSON.parse(localStorage.getItem(logKey)||'[]');if(!Array.isArray(his
 let curMode='BARBELL'
 try{
  const sm=localStorage.getItem(modeKey)
- if(sm&&STRATS[sm])curMode=sm
+ if(Object.hasOwn(STRATS,sm))curMode=sm
 }catch{}
+const linkedMode=new URLSearchParams(location.search).get('strategy')
+if(Object.hasOwn(STRATS,linkedMode))curMode=linkedMode
 try{
  const saved=JSON.parse(localStorage.getItem(heldKey)||'null')
  if(Array.isArray(saved)){
@@ -2998,8 +3036,13 @@ function saveHeld(){
  try{localStorage.setItem(heldKey,JSON.stringify(holdings.map(h=>[h.s,h.w])))}catch{}
 }
 function setMode(m){
- if(!STRATS[m])return
+ if(!Object.hasOwn(STRATS,m))return
  curMode=m
+ if(linkedMode){
+  const url=new URL(location.href)
+  url.searchParams.set('strategy',m)
+  window.history.replaceState(window.history.state,'',url)
+ }
  $('mode').value=m
  if(writable)try{localStorage.setItem(modeKey,m)}catch{}
  render()
@@ -3017,14 +3060,14 @@ function heldMap(){
   if(!symbols.includes(h.s)||!Number.isFinite(h.w)||h.w<=0||h.w>100||m[h.s])throw Error('持仓数据异常，请重新设置持仓')
   m[h.s]=h.w/100;sum+=h.w
  }
- if(sum>100.5)throw Error('持仓占比总和不能超过 100%')
+ if(sum>(Object.hasOwn(barbellCore,curMode)?100+1e-9:100.5))throw Error('持仓占比总和不能超过 100%')
  return m
 }
 function renderHeldBar(){
  const el=$('heldlist'), clr=$('clear')
  clr.style.display=holdings.length?'inline-block':'none'
  if(!holdings.length){el.innerHTML='<span style="color:#6d829e">空仓（未登记持仓）</span>';return}
- el.innerHTML=holdings.map((h,i)=>`<span class="v2-chip">${name(h.s)} <span style="color:#8ba1bc">${h.s.slice(2)}</span> <input type="number" min="0.5" max="100" step="0.5" value="${h.w}" data-hi="${i}" aria-label="${name(h.s)}占比">%<button type="button" data-rm="${i}" title="移除">×</button></span>`).join('')
+ el.innerHTML=holdings.map((h,i)=>`<span class="v2-chip">${name(h.s)} <span style="color:#8ba1bc">${h.s.slice(2)}</span> <input type="number" min="0.1" max="100" step="0.1" value="${h.w}" data-hi="${i}" aria-label="${name(h.s)}占比">%<button type="button" data-rm="${i}" title="移除">×</button></span>`).join('')
 }
 function fmtRet(r){return (r>=0?'+':'')+(r*100).toFixed(1)+'%'}
 function itemCard(s,sub,badge){
@@ -3033,14 +3076,21 @@ function itemCard(s,sub,badge){
 }
 function render(){
  $('mode').value=curMode
- document.querySelectorAll('#v2pills .v2-pill-btn').forEach(b=>b.classList.toggle('active',b.dataset.mode===curMode))
+ document.querySelectorAll('#v2pills .v2-pill-btn').forEach(b=>{
+  const active=b.dataset.mode===curMode
+  b.classList.toggle('active',active)
+  b.setAttribute('aria-pressed',String(active))
+ })
+ rank.querySelectorAll('[data-strategy]').forEach(r=>r.classList.toggle('picks',r.dataset.strategy===curMode))
+ const barbell=Object.hasOwn(barbellCore,curMode)
+ const weekly=barbell||curMode==='W2B'
  const meta=STRATS[curMode]
  subEl.textContent=meta.sub
  renderHeldBar()
  $('save').disabled=true;current=null
  $('rack').innerHTML='';$('rank').innerHTML='';$('caption').textContent='暂未生成排名'
  const totalKeys=keys.length
- const syncBtnLabel=busy?'⏳ 校验中...':(live?`✅ 已刷新至 ${date} (${totalKeys}/${totalKeys})`:'🔄 9:30前刷新最新指令')
+ const syncBtnLabel=busy?'⏳ 校验中...':(live?`✅ 已刷新至 ${date} (${totalKeys}/${totalKeys})`:weekly?'🔄 刷新收盘行情':'🔄 9:30前刷新最新指令')
  const syncCls='v2-btn sync'+(live?' ok':'')
  try{
   if(busy)throw Error(`正在校验 ${totalKeys} 份前复权行情，请稍候…`)
@@ -3049,14 +3099,18 @@ function render(){
   validatePanel(panel,keys,date)
   const held=heldMap(),d=decide(panel,keys,held,curMode)
   const rowMap=Object.fromEntries(d.rows.map(r=>[r.s,r]))
-  const weight=Math.min(1,d.totalTarget), cash=Math.max(0,1-weight)
+  const targetWeight=Math.min(1,d.totalTarget)
+  const weight=barbell?d.actions.reduce((sum,a)=>sum+a.w+a.act,0):targetWeight
+  const cash=Math.max(0,1-weight)
   const sells=d.actions.filter(x=>x.act<0).sort((a,b)=>a.act-b.act)
   const buys=d.actions.filter(x=>x.act>0).sort((a,b)=>b.target-a.target||b.act-a.act)
-  const holds=d.actions.filter(x=>x.act===0&&x.target>0).sort((a,b)=>b.w-a.w)
+  const holds=d.actions.filter(x=>x.act===0&&x.target>0&&x.w>0).sort((a,b)=>b.w-a.w)
   const hasTrade=sells.length>0||buys.length>0
-  const pillStatus=live?`已同步实时前复权 (${totalKeys}/${totalKeys})`:'内置快照 · 9:30 前请点右侧刷新'
+  const pillStatus=live?`已同步前复权行情 (${totalKeys}/${totalKeys})`:'内置快照 · 请先刷新行情'
   const dow=new Date(date+'T00:00:00Z').getUTCDay()
-  const freqTip=(curMode==='BARBELL'||curMode==='W2B')?(dow===5?'✅ 周五调仓窗口':'📅 周频策略（建议周五收盘统一调仓，以下为当前参考）'):(curMode==='PERM4'?'📅 月频再平衡（偏离 ≥3% 才调）':'📅 日频策略')
+  const preview=weekly&&(!live||dow!==5)
+  const freqTip='每周最后一个交易日收盘确定仓位，下一交易日开盘执行。'+
+   (!live?'快照仅供试算。':dow===5?'':'本次为试算，遇休市请核对当周最后交易日。')
 
   let heroCls='',pillAction='持仓观望',title='今天不动，安心持有'
   if(!hasTrade){
@@ -3073,12 +3127,19 @@ function render(){
    title=`9:30 开盘卖出 ${sells.length} 只（降至 ${pct(weight)} 仓位）`
   }
 
+  if(weekly){
+   if(preview)heroCls='hold'
+   pillAction=preview?'周频试算':'周末计划'
+   const steps=[sells.length&&`卖出 ${sells.length} 只`,buys.length&&`买入 ${buys.length} 只`].filter(Boolean)
+   title=(preview?'试算 · ':'')+(steps.length?steps.join('，再'):'无需调仓')
+  }
   let desc=''
   if(curMode==='PERM4'){
    desc=`全球四资产永久等权（沪深300 / 纳指 / 黄金 / 5年国债各 25%），零技术指标零择时，单项偏离目标 ≥3% 时再平衡。当前组合 20 日年化波动 ${pct(d.vol)}。`
-  }else if(curMode==='BARBELL'){
-   const mDesc=d.bull?`上证 ${d.index.toFixed(2)} > MA60 ${d.ma.toFixed(2)}（多头开启）`:`上证 ${d.index.toFixed(2)} < MA60 ${d.ma.toFixed(2)}（A股防御，动量端仅看纳指/黄金/国债）`
-   desc=`50% 永久四等权底仓 + 50% 周频动量引擎：${mDesc}；组合 20 日年化波动 ${pct(d.vol)}。${freqTip}`
+  }else if(barbell){
+   const mDesc=d.bull?'A 股轮动开放':'轮动仓仅考虑纳指、黄金和国债'
+   desc=`${freqTip} 上证 ${d.index.toFixed(2)} ${d.bull?'>':'≤'} MA60 ${d.ma.toFixed(2)}，${mDesc}。续持标的偏离目标至少 4 个百分点才调仓。`
+   if(d.scaled)desc+=' 部分持仓维持原比例，买入额已按可用资金等比缩减。'
   }else if(curMode==='W2B'){
    const backNames=d.rows.filter(r=>r.reason==='大盘过滤'&&r.score>0).slice(0,2).map(r=>name(r.s))
    desc=d.bull
@@ -3094,6 +3155,7 @@ function render(){
    if(d.vol>0.2)desc+=` 当前 20 日波动 ${pct(d.vol)} > 20%，自动控波降至 ${pct(weight)} 仓位。`
   }
 
+  if(weekly)desc=`预计仓位 ${pct(weight)}。`+desc
   $('hero').innerHTML=`<div class="v2-hero ${heroCls}">
    <div class="v2-hero-l">
     <div class="v2-pill">${meta.name} · ${pillAction} · 依据 ${date} 收盘数据 · ${pillStatus}</div>
@@ -3111,41 +3173,45 @@ function render(){
    const scTxt=r?`得分 ${(r.score>=0?'+':'')+r.score.toFixed(1)} · 20日 ${fmtRet(r.ret)}`:'不在当前策略标的池'
    const sub=(x.target===0?'不再入选或切换策略退出':`减至 ${pct(x.target)}`)+' · '+scTxt
    return itemCard(x.s,sub,x.target===0?'清仓':'卖 '+pct(-x.act))
-  }).join(''):'<div class="v2-empty">今日无需卖出</div>'
+  }).join(''):'<div class="v2-empty">无需卖出</div>'
 
   const buyHtml=buys.length?buys.map(x=>{
    const r=rowMap[x.s]
    const kind=r?.reason||(safeSyms.includes(x.s)?'避险防御':'动量优选')
    const qdii=x.s==='sh513100'?' · 注意溢价率':''
    const sub=r?`${kind} · 得分 ${(r.score>=0?'+':'')+r.score.toFixed(1)} · 20日 ${fmtRet(r.ret)}${qdii}`:kind
-   return itemCard(x.s,sub,(x.w===0?'买 ':'加 ')+pct(x.w===0?x.target:x.act))
-  }).join(''):'<div class="v2-empty">今日无需买入</div>'
+   return itemCard(x.s,sub,(x.w===0?'买 ':'加 ')+pct(x.act))
+  }).join(''):'<div class="v2-empty">无需买入</div>'
 
   const holdItems=holds.map(x=>{
    const r=rowMap[x.s]
    const sub=r?`${r.reason||'续持不动'} · 得分 ${(r.score>=0?'+':'')+r.score.toFixed(1)} · 20日 ${fmtRet(r.ret)}`:'续持不动'
    return itemCard(x.s,sub,'持 '+pct(x.w))
   })
-  if(cash>0.005){
+  if(barbell&&cash>0.005){
+   holdItems.push('<div class="v2-item"><div class="v2-item-l"><div class="v2-item-name">剩余现金</div><div class="v2-item-sub">按调仓门槛计算，未计交易费用</div></div><span class="v2-badge">留 '+pct(cash)+'</span></div>')
+  }else if(cash>0.005){
    holdItems.push(`<div class="v2-item"><div class="v2-item-l"><div class="v2-item-top"><span class="v2-item-name">现金 / 银华日利</span><button type="button" class="v2-code" data-code="511880" title="点击复制代码">511880</button></div><div class="v2-item-sub">${d.bull?'控波留存现金，可买货基吃息':'防御仓位，可买货基吃息或等信号'}</div></div><span class="v2-badge">留 ${pct(cash)}</span></div>`)
   }
-  const holdHtml=holdItems.length?holdItems.join(''):'<div class="v2-empty">按中间绿卡满仓配置（无闲置现金）</div>'
+  const holdHtml=holdItems.length?holdItems.join(''):'<div class="v2-empty">无额外持仓或闲置现金</div>'
   const holdPct=holds.reduce((a,x)=>a+x.w,0)+cash
 
   $('cards').innerHTML=`
-   <div class="v2-card sell${sells.length>=4?' compact':''}"><div class="v2-ch"><span>🔴 今天卖什么</span><small>${sells.length} 项</small></div>${sellHtml}</div>
-   <div class="v2-card buy${buys.length>=4?' compact':''}"><div class="v2-ch"><span>🟢 今天买什么</span><small>${buys.length} 项</small></div>${buyHtml}</div>
+   <div class="v2-card sell${sells.length>=4?' compact':''}"><div class="v2-ch"><span>🔴 ${weekly?'计划卖出':'今天卖什么'}</span><small>${sells.length} 项</small></div>${sellHtml}</div>
+   <div class="v2-card buy${buys.length>=4?' compact':''}"><div class="v2-ch"><span>🟢 ${weekly?'计划买入':'今天买什么'}</span><small>${buys.length} 项</small></div>${buyHtml}</div>
    <div class="v2-card hold${holdItems.length>=4?' compact':''}"><div class="v2-ch"><span>⏸ 保持不动 / 现金</span><small>${pct(holdPct)}</small></div>${holdHtml}</div>`
 
-  $('apply').disabled=!hasTrade
-  $('apply').textContent=hasTrade?'✓ 我已按指令执行（同步持仓）':'✓ 当前持仓已是最新'
+  $('apply').disabled=!hasTrade||(weekly&&!live)
+  $('apply').textContent=weekly&&!live?'刷新行情后可同步持仓':!hasTrade?'✓ 当前持仓无需调整':preview?'按试算同步模拟持仓':'✓ 我已执行计划（同步持仓）'
 
-  $('rack').innerHTML=`<div class="rack"><div>上证收盘<strong>${d.index.toFixed(2)}</strong><small>${d.maLabel}　${d.maLabel==='无择时'?'不择时':d.ma.toFixed(2)}</small></div><div>权益状态<strong>${d.bull?'开放':'防御'}</strong><small>${meta.freq}</small></div><div>组合 20日波动<strong>${pct(d.vol)}</strong><small>参考阈值 20%</small></div><div>目标总仓位<strong>${pct(weight)}</strong><small>现金 ${pct(cash)}</small></div></div>`
+  $('rack').innerHTML=`<div class="rack"><div>上证收盘<strong>${d.index.toFixed(2)}</strong><small>${d.maLabel}　${d.maLabel==='无择时'?'不择时':d.ma.toFixed(2)}</small></div><div>权益状态<strong>${d.bull?'开放':'防御'}</strong><small>${meta.freq}</small></div><div>组合 20日波动<strong>${pct(d.vol)}</strong><small>${barbell?'轮动仓控波阈值 20%':'参考阈值 20%'}</small></div><div>目标总仓位<strong>${pct(targetWeight)}</strong><small>目标现金 ${pct(1-targetWeight)}</small></div></div>`
   $('caption').textContent=(live?'实时前复权':'内置快照')+'　'+date+' · '+meta.name+' · 11年累计 '+meta.ret11+' / 最大回撤 '+meta.dd+' / 夏普 '+meta.sharpe
+  if(weekly)$('caption').textContent+=' · '+freqTip
+  if(barbell)$('caption').textContent+=' 底仓与轮动仓按同一代码合并，纳指目标合计 '+pct(rowMap.sh513100.target)+'。表中为理论目标，买卖计划考虑 4 个百分点调仓门槛及可用资金，未计费用。'
   $('rank').innerHTML='<table><thead><tr><th>标的</th><th>得分</th><th>20 日涨幅</th><th>R²</th><th>状态</th><th>目标</th></tr></thead><tbody>'+d.rows.map(x=>'<tr class="'+(x.target?'picks':'')+'"><td>'+name(x.s)+' '+x.s.slice(2)+'</td><td>'+x.score.toFixed(2)+'</td><td>'+fmtRet(x.ret)+'</td><td>'+x.r2.toFixed(3)+'</td><td>'+(x.reason||'候补')+'</td><td>'+pct(x.target)+'</td></tr>').join('')+'</tbody></table>'
   $('save').disabled=!live
-  const summary=d.picks.map(x=>name(x.s)+' '+pct(x.target)).concat(cash>0.005?'现金 '+pct(cash):[]).join(' + ')
-  current={date,mode:curMode,label:meta.name,held,summary,actions:d.actions,vol:d.vol,panel}
+  const summary=(preview?'周频试算 · ':'')+'目标 '+d.picks.map(x=>name(x.s)+' '+pct(x.target)).concat(1-targetWeight>0.005?'现金 '+pct(1-targetWeight):[]).join(' + ')
+  current={date,mode:curMode,label:meta.name,held,summary,actions:d.actions,vol:d.vol,panel,preview}
  }catch(e){
   $('hero').innerHTML=`<div class="v2-hero warn">
    <div class="v2-hero-l">
@@ -3226,8 +3292,19 @@ $('pills').onclick=e=>{
 }
 $('mode').onchange=()=>setMode($('mode').value)
 $('apply').onclick=()=>{
- if(!current)return
- holdings=current.actions.map(x=>({s:x.s,w:Number(((x.act===0?x.w:x.target)*100).toFixed(1))})).filter(h=>h.w>0).slice(0,6)
+ render()
+ if(!current||$('apply').disabled)return
+ const next=current.actions.map(a=>({s:a.s,raw:(a.w+a.act)*1000}))
+ for(const h of next)h.units=Math.round(h.raw)
+ if(Object.hasOwn(barbellCore,curMode)){
+  // Entries are saved in tenths of a percent. Remove only rounding excess.
+  let excess=next.reduce((sum,h)=>sum+h.units,0)-1000
+  for(const h of [...next].sort((a,b)=>(b.units-b.raw)-(a.units-a.raw))){
+   if(excess<=0)break
+   if(h.units>h.raw){h.units--;excess--}
+  }
+ }
+ holdings=next.filter(h=>h.units>0).map(h=>({s:h.s,w:h.units/10})).slice(0,6)
  saveHeld();render()
 }
 $('clear').onclick=()=>{
