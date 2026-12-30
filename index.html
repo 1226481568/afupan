@@ -2589,6 +2589,7 @@ calib();
 </script>
 
 
+
 <!--ETF_ROT_START-->
 <style>
 /* ===== 极简今日9:30买卖指令台 (放在 #sec-decision 最顶部) ===== */
@@ -3062,27 +3063,34 @@ function renderAll(){
   renderETFPage(res);
 }
 
-function fetchOneJsonp(sym){
-  return new Promise(function(resolve){
-    var varName='__etf_qfq_'+sym+'_'+Math.floor(Math.random()*1e6);
-    var s=document.createElement('script');
-    var done=false;
-    var timer=setTimeout(function(){if(!done){done=true;cleanup();resolve(null);}},9000);
-    function cleanup(){clearTimeout(timer);try{delete window[varName];}catch(e){window[varName]=undefined;}if(s.parentNode)s.parentNode.removeChild(s);}
-    s.onload=function(){
-      if(done)return;done=true;
-      var payload=window[varName];cleanup();
-      try{
-        var node=payload&&payload.data&&payload.data[sym];
-        var arr=(node&&(node.qfqday||node.day))||[];
-        var out=arr.slice(-65).map(function(row){return [row[0],parseFloat(row[2])];}).filter(function(x){return !isNaN(x[1]);});
-        resolve(out.length>=25?out:null);
-      }catch(e){resolve(null);}
-    };
-    s.onerror=function(){if(!done){done=true;cleanup();resolve(null);}};
-    s.src='https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?_var='+varName+'&param='+sym+',day,,,65,qfq';
-    document.head.appendChild(s);
-  });
+function fetchOneQFQ(sym){
+  var url='https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?param='+sym+',day,,,65,qfq';
+  function parsePayload(payload){
+    var node=payload&&payload.data&&payload.data[sym];
+    var arr=(node&&(node.qfqday||node.day))||[];
+    var out=arr.slice(-65).map(function(row){return [row[0],parseFloat(row[2])];}).filter(function(x){return !isNaN(x[1]);});
+    return out.length>=25?out:null;
+  }
+  function tryFetch(){
+    return fetch(url,{method:'GET',mode:'cors',referrerPolicy:'no-referrer',cache:'no-store'})
+      .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
+      .then(parsePayload);
+  }
+  function tryJsonp(){
+    return new Promise(function(resolve){
+      var varName='__etf_qfq_'+sym+'_'+Math.floor(Math.random()*1e6);
+      var s=document.createElement('script');
+      s.referrerPolicy='no-referrer';
+      var done=false;
+      var timer=setTimeout(function(){if(!done){done=true;cleanup();resolve(null);}},9000);
+      function cleanup(){clearTimeout(timer);try{delete window[varName];}catch(e){window[varName]=undefined;}if(s.parentNode)s.parentNode.removeChild(s);}
+      s.onload=function(){if(done)return;done=true;var p=window[varName];cleanup();resolve(parsePayload(p));};
+      s.onerror=function(){if(!done){done=true;cleanup();resolve(null);}};
+      s.src='https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?_var='+varName+'&param='+sym+',day,,,65,qfq';
+      document.head.appendChild(s);
+    });
+  }
+  return tryFetch().catch(function(){return tryJsonp();}).catch(function(){return null;});
 }
 
 async function refreshLiveETF(){
@@ -3093,21 +3101,22 @@ async function refreshLiveETF(){
   if(b2){b2.disabled=true;b2.textContent='⏳ 拉取行情 0/20...';}
   var syms=ETF_STORE.order.slice();
   var ok=0;
-  for(var i=0;i<syms.length;i+=4){
-    var batch=syms.slice(i,i+4);
-    var resArr=await Promise.all(batch.map(fetchOneJsonp));
+  for(var i=0;i<syms.length;i+=5){
+    var batch=syms.slice(i,i+5);
+    var resArr=await Promise.all(batch.map(fetchOneQFQ));
     resArr.forEach(function(out,j){if(out){ETF_STORE.items[batch[j]].closes=out;ok++;}});
-    var msg='⏳ 拉取行情 '+Math.min(i+4,syms.length)+'/'+syms.length+'...';
+    var msg='⏳ 拉取行情 '+Math.min(i+5,syms.length)+'/'+syms.length+'...';
     if(b1)b1.textContent=msg;
     if(b2)b2.textContent=msg;
   }
   ETF_STATE.loading=false;
-  if(ok>=15)ETF_STATE.src='实时前复权';
+  var latestDt=(ETF_STORE.items['sh000001'].closes.slice(-1)[0]||[''])[0];
+  if(ok>=18)ETF_STATE.src='已同步实时前复权 ('+ok+'/20)';
   renderAll();
   b1=document.getElementById('btnEtfRefresh');
   b2=document.getElementById('btnCmdRefresh');
-  if(b1){b1.disabled=false;b1.textContent=ok>=15?'✅ 已更新最新行情':'⚠️ 部分失败('+ok+'/20) 重试';}
-  if(b2){b2.disabled=false;b2.textContent=ok>=15?'✅ 已刷新最新指令':'⚠️ 部分失败 重试';}
+  if(b1){b1.disabled=false;b1.textContent=ok>=18?'✅ 已更新 '+latestDt+' ('+ok+'/20)':'⚠️ 部分失败('+ok+'/20) 重试';}
+  if(b2){b2.disabled=false;b2.textContent=ok>=18?'✅ 已刷新至 '+latestDt+' ('+ok+'/20)':'⚠️ 部分失败('+ok+'/20) 重试';}
 }
 
 /* ===== 1. 重构 #sec-decision：极简买卖指令台置顶，旧版复杂内容默认折叠 ===== */
